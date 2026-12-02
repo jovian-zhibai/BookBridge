@@ -16,7 +16,7 @@ EasyB 是一款极简高效的浏览器扩展，支持在多浏览器间一键�
 - 🌈 极简现代 UI，支持深色模式
 
 ## 安装方法
-1. 下载代码 https://github.com/SoulChildTc/EasyB/archive/refs/heads/main.zip
+1. 下载代码 https://github.com/jovian-zhibai/EasyB/archive/refs/heads/main.zip
 2. 解压后在 Chrome 地址栏打开 chrome://extensions/
 3. 开启页面右侧的 开发者模式
 4. 点击页面左侧的 加载已解压的扩展程序

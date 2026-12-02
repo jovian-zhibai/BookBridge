@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EasyB",
-  "version": "1.3",
+  "version": "1.4",
   "description": "轻松在多浏览器之间同步书签，使用 GitHub Gist 作为同步服务",
   "permissions": [
     "bookmarks",
@@ -29,4 +29,4 @@
     "48": "images/icon48.png",
     "128": "images/icon128.png"
   }
-} 
+}

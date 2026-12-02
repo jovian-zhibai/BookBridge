@@ -1,6 +1,17 @@
 import gistApi from './gist.js';
+import { syncOnce, mergeCloudIntoLocal, dedupeLocal } from './sync.js';
 
 // 在文件顶部添加 showToast 函数，使其为全局可用
+// HTML 转义：书签标题/URL 是外部数据，任何进 innerHTML 的地方都必须先过这里
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function showToast(type, message) {
   const el = document.getElementById(type === 'success' ? 'SuccessBox' : 'ErrorBox');
   const msgSpan = el.querySelector('.alert-message');
@@ -285,10 +296,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         throw new Error('未找到云端书签数据');
       }
 
-      // 获取本地根节点
-      const existingBookmarks = await chrome.bookmarks.getTree();
-      const localRoots = existingBookmarks[0].children;
-      await importBookmarks(bookmarks[0].children, localRoots);
+      // 合并而不是覆盖：先清本地重复，再把云端缺的补进来（按 URL 判定，绝不因标题相同就当同一本）
+      const removedDupes = await dedupeLocal(await chrome.bookmarks.getTree());
+      const added = await mergeCloudIntoLocal(bookmarks);
       
       // 更新上次同步时间
       const now = new Date().getTime();
@@ -296,7 +306,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       settings.lastSyncTime = now;
       await chrome.storage.local.remove('notifiedStale');
       
-      showToast('success', '书签下载成功');
+      showToast('success', `已合并：新增 ${added} 条，清理重复 ${removedDupes} 条`);
 
       // 更新统计信息
       await updateStats();
@@ -398,6 +408,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 创建差异项目的 HTML
   function createDiffItem(type, badge, title, path, urls, details = {}) {
+    // 书签标题/URL 来自任意网页，进 DOM 前一律转义（曾经直接拼 innerHTML，等于把 XSS 面开在扩展里）
+    title = esc(title);
+    path = esc(path);
+    const eUrl = esc(urls && (urls.local || urls.cloud || urls.bookmark) || "");
     const typeText = {
       'added': '新增',
       'deleted': '删除',
@@ -432,6 +446,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>`);
       }
       if (details.changes.moved) {
+        details.changes.oldPath = esc(details.changes.oldPath || '根目录');
+        details.changes.newPath = esc(details.changes.newPath || '根目录');
         changes.push(`
           <div class="diff-change-row">
             <div class="diff-change-label">位置</div>
@@ -446,6 +462,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         changesHtml = `<div class="diff-changes">${changes.join('')}</div>`;
       }
     } else if (type === 'moved' && details.oldPath && details.newPath) {
+      details.oldPath = esc(details.oldPath);
+      details.newPath = esc(details.newPath);
       changesHtml = `
         <div class="diff-changes">
           <div class="diff-change-row">
@@ -515,7 +533,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       logItem.innerHTML = `
         <div class="log-time">${time}</div>
         <span class="log-badge ${log.type}">${typeText}</span>
-        <a href="${log.url}" target="_blank" class="log-link log-title">${log.title}</a>
+        <a href="${esc(log.url)}" target="_blank" rel="noopener" class="log-link log-title">${esc(log.title)}</a>
       `;
       
       logContainer.appendChild(logItem);
@@ -534,49 +552,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncStatus.appendChild(document.createTextNode(isActive ? '已配置' : '未配置'));
   }
 
-  // 导入书签
-  async function importBookmarks(nodes, localRoots = null, parentId = null) {
-    if (localRoots) {
-      // 根节点一一对应
-      for (const remoteRoot of nodes) {
-        const localRoot = localRoots.find(r => r.id === remoteRoot.id) ||
-                          localRoots.find(r => r.title === remoteRoot.title);
-        let targetId;
-        if (localRoot) {
-          // 清空本地根节点下内容
-          if (localRoot.children) {
-            for (const child of localRoot.children) {
-              await chrome.bookmarks.removeTree(child.id);
-            }
-          }
-          targetId = localRoot.id;
-        } else {
-          // 新建根节点
-          const newRoot = await chrome.bookmarks.create({ title: remoteRoot.title });
-          targetId = newRoot.id;
-        }
-        // 递归导入
-        await importBookmarks(remoteRoot.children, null, targetId);
-      }
-    } else {
-      // 普通递归导入
-      for (const node of nodes) {
-        if (node.children) {
-          const folder = await chrome.bookmarks.create({
-            parentId: parentId,
-            title: node.title
-          });
-          await importBookmarks(node.children, null, folder.id);
-        } else {
-          await chrome.bookmarks.create({
-            parentId: parentId,
-            title: node.title,
-            url: node.url
-          });
-        }
-      }
-    }
-  }
+  // 旧的 importBookmarks（清空后重建，会导致 200+200=400 的重复）已删除，改用 sync.js 的按 URL 合并
 
   // 初始化时加载日志和统计信息
   const logs = (await chrome.storage.local.get('logs')).logs || [];
@@ -593,4 +569,47 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 若刷新失败，updateStats 已处理显示
     });
   }
-}); 
+
+  // ---------- 自动同步开关 ----------
+  const autoSyncToggle = document.getElementById('autoSyncToggle');
+  const syncNowBtn = document.getElementById('syncNowBtn');
+  const syncHint = document.getElementById('syncHint');
+
+  async function renderSyncState() {
+    const st = await chrome.storage.local.get(['autoSync', 'lastSyncResult']);
+    if (autoSyncToggle) autoSyncToggle.checked = st.autoSync !== false;
+    if (!syncHint) return;
+    const r = st.lastSyncResult;
+    if (!r) { syncHint.textContent = '还没有自动同步过。'; return; }
+    if (r.error) { syncHint.textContent = '上次同步失败：' + r.error; return; }
+    const when = new Date(r.at).toLocaleString();
+    syncHint.textContent = r.skipped
+      ? `${when}：未配置 Token / Gist，跳过`
+      : `${when}：新增 ${r.added || 0} 条，清理重复 ${r.removedDupes || 0} 条（本地 ${r.localCount ?? '?'} / 云端 ${r.cloudCount ?? '?'}）`;
+  }
+
+  if (autoSyncToggle) {
+    autoSyncToggle.addEventListener('change', async () => {
+      await chrome.storage.local.set({ autoSync: autoSyncToggle.checked });
+      showToast('success', autoSyncToggle.checked ? '已开启自动同步' : '已关闭自动同步');
+    });
+  }
+  if (syncNowBtn) {
+    syncNowBtn.addEventListener('click', async () => {
+      syncNowBtn.disabled = true;
+      try {
+        const r = await chrome.runtime.sendMessage({ type: 'easyb:sync-now' });
+        if (r && r.error) showToast('error', '同步失败: ' + r.error);
+        else showToast('success', `同步完成：新增 ${r.added || 0} 条，清理重复 ${r.removedDupes || 0} 条`);
+      } catch (e) {
+        showToast('error', '同步失败: ' + e.message);
+      } finally {
+        syncNowBtn.disabled = false;
+        await renderSyncState();
+        await updateStats();
+      }
+    });
+  }
+  renderSyncState();
+
+});
