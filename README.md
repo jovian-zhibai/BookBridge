@@ -1,79 +1,67 @@
-# EasyB
+# BookBridge
 
-> 一键搞定多浏览器书签同步，轻松又快速。
+> 把自己的书签同步到自己的 GitHub Gist，多台电脑自动合并，只增不删、永不重复。
 
-![EasyB Logo](images/easyb-icon.svg)
+原来是 EasyB，v1.5 起改名 BookBridge。云端文件名仍是 `easyb.json`，老数据继续可用。
 
-## 项目简介
-EasyB 是一款极简高效的浏览器扩展，支持在多浏览器间一键同步书签，基于 GitHub Gist 云端存储，安全可靠，界面美观，操作简单。
+## 它解决什么问题
 
-## 主要功能
-- 🚀 一键上传/下载本地书签到云端
-- ☁️ 支持多浏览器间书签同步
-- 🔄 书签差异对比与自动同步
-- 📝 操作日志与同步状态提示
-- 🔒 数据存储基于 GitHub Gist，安全可控
-- 🌈 极简现代 UI，支持深色模式
+Chrome 自带同步要登录同一个 Google 账号，国内不好用；第三方同步服务要你把全部书签交出去。
+BookBridge 的折中是：**书签只放在你自己的 GitHub 账户里**（一个私有 Gist），不经过任何第三方服务器。
 
-## 安装方法
-1. 下载代码 https://github.com/jovian-zhibai/EasyB/archive/refs/heads/main.zip
-2. 解压后在 Chrome 地址栏打开 chrome://extensions/
-3. 开启页面右侧的 开发者模式
-4. 点击页面左侧的 加载已解压的扩展程序
-5. 选择解压后的文件夹
+## 安装（三步）
 
-## 使用说明
-1. **首次使用**：
-   - 在“设置”面板填写你的 GitHub Token（需 gist 权限），可选填写 Gist ID（留空将自动创建）。
-2. **同步书签**：
-   - 点击“上传书签”将本地书签同步到云端。
-   - 点击“下载书签”将云端书签同步到本地。
-3. **自动同步**：
-   - 可在首页开启“自动同步”，书签变更时自动触发。
-4. **对比与日志**：
-   - “对比”面板可查看本地与云端书签差异。
-   - “日志”面板可查看操作历史。
+1. 下载解压 <https://github.com/jovian-zhibai/BookBridge/archive/refs/heads/main.zip>
+2. 打开 `chrome://extensions/`，右上角开启「开发者模式」
+3. 点「加载已解压的扩展程序」，选到有 `manifest.json` 的那一层
 
-### 如何获取 GitHub Token 用于 EasyB 云同步
+Edge / Brave 同理，地址换成 `edge://extensions/`、`brave://extensions/`。
 
-1. 登录你的 GitHub 账号
-2. 点击右上角头像，选择 **Settings（设置）**
-3. 在左侧菜单栏，滚动到底部，点击 **Developer settings（开发者设置）**
-4. 在左侧菜单中，选择 **Personal access tokens（个人访问令牌）**
-5. 点击 **Tokens (classic)**
-6. 点击 **Generate new token（生成新令牌）** → **Generate new token (classic)**
-7. 在 **Note（备注）** 字段中，输入一个描述性名称，如 “EasyB Sync”
-8. 选择令牌的有效期（建议选择较长时间或不过期）
-9. 在权限列表中，只需勾选 **gist** 权限
-10. 滚动到底部，点击 **Generate token（生成令牌）** 按钮
-11. **重要：生成的令牌只会显示一次，请立即复制并保存在安全的地方**
-12. 将此令牌粘贴到 EasyB 的云同步设置中的 **GitHub Token** 字段
+## 用法
 
-## 常见问题
-- **Q: GitHub Token 如何获取？**
-  - A: 见上文详细步骤。
-- **Q: 数据安全吗？**
-  - A: 所有书签数据仅存储在你的 GitHub Gist，EasyB 不会上传到其他服务器。
-- **Q: 支持哪些浏览器？**
-  - A: 支持 Chrome、Edge、Brave、国产 Chromium 内核浏览器等。
+1. **设置** 面板填 GitHub Personal Access Token（只要 `gist` 权限）；Gist ID 留空会自动建一个私有 Gist
+2. 第一台机器点「上传书签」，把本机书签推到云端
+3. 之后不用管：**本机书签改动 2 分钟后自动上传，每 5 分钟自动拉一次云端**
+4. 第二台机器填同样的 token（Gist ID 会自动找到），然后它就会自己跟上
 
-## 参与贡献
-欢迎提交 Issue、PR 或建议！
+设置面板有「立即同步」和「自动同步」开关，并显示上一次同步的结果（新增几条、清理几条重复）。
 
-1. Fork 本仓库
-2. 新建分支并提交修改
-3. 发起 Pull Request
+## 同步为什么不会翻倍
 
-## 开源协议
+```
+判定"同一个书签"：只看归一化 URL
+  —— 去掉 #hash、末尾斜杠、utm_* / ref / spm 这类跟踪参数
+  —— 不看标题（你会改），不看 ID（每台机器都不同）
 
-[MIT License](LICENSE)
+合并：本地 ∪ 云端，按 URL 去重，本地重复保留书签栏里第一个
+文件夹：按标题路径逐级匹配，找不到才新建（不会每次多建一层同名目录）
+回传：只有条数变了才写回 Gist
+```
 
----
+旧版本（1.3 及以前）是"清空本地再重建"，根节点 ID 对不上就会把整棵树当新的建一遍，
+于是 200 条书签同步完变成 400 条。1.4 起改成按 URL 求并集，历史重复会在首次启动时自动清掉。
 
-> 让书签同步变得更简单，EasyB 让你的收藏无忧！
+**刻意不做双向删除**：A 电脑删掉的书签，不会在 B 电脑被删。双向删除要记墓碑，复杂一个量级，个人书签场景不划算。
 
----
+## 获取 GitHub Token
 
-## AI 参与声明
+1. 登录 GitHub → 右上角头像 → **Settings**
+2. 左侧拉到底 → **Developer settings** → **Personal access tokens** → **Tokens (classic)**
+3. **Generate new token (classic)**，Note 随便写（如 `BookBridge`），有效期按需
+4. 权限只勾 **gist**，生成后立刻复制（只显示一次）
+5. 粘贴到扩展的 **GitHub Token** 字段
 
-本项目部分代码、文档和图标设计由 AI 辅助生成和优化，感谢 AI 技术为开发带来的高效与灵感。
+## 隐私
+
+- Token 和 Gist ID 存在 `chrome.storage.local`，只有本扩展能读
+- 书签只发往 `api.github.com` 的目标是你自己的私有 Gist
+- 没有统计、没有埋点、没有远端配置
+
+## 已知限制
+
+- 只测过 Chromium 系（Chrome / Edge / Brave）
+- 两台机器都已装过时，建议一台点一次「上传」，另一台点一次「下载」，让基线对齐
+
+## License
+
+[MIT](LICENSE)

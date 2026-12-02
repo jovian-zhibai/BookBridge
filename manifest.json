@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "EasyB",
-  "version": "1.4",
-  "description": "轻松在多浏览器之间同步书签，使用 GitHub Gist 作为同步服务",
+  "name": "BookBridge — 跨设备书签同步",
+  "version": "1.5",
+  "description": "把自己的书签同步到 GitHub Gist，多台电脑自动合并；只增不删，永不重复。",
   "permissions": [
     "bookmarks",
     "storage",
@@ -28,5 +28,6 @@
     "16": "images/icon16.png",
     "48": "images/icon48.png",
     "128": "images/icon128.png"
-  }
+  },
+  "short_name": "BookBridge"
 }

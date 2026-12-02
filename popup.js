@@ -598,7 +598,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncNowBtn.addEventListener('click', async () => {
       syncNowBtn.disabled = true;
       try {
-        const r = await chrome.runtime.sendMessage({ type: 'easyb:sync-now' });
+        const r = await chrome.runtime.sendMessage({ type: 'bookbridge:sync-now' });
         if (r && r.error) showToast('error', '同步失败: ' + r.error);
         else showToast('success', `同步完成：新增 ${r.added || 0} 条，清理重复 ${r.removedDupes || 0} 条`);
       } catch (e) {

@@ -56,7 +56,7 @@ async function checkSyncStale() {
     chrome.notifications.create({
       type: "basic",
       iconUrl: "images/icon128.png",
-      title: "EasyB",
+      title: "BookBridge",
       message: `已经 ${Math.floor(days)} 天没有同步书签了，是否去同步？`,
       buttons: [{ title: "去同步" }],
       requireInteraction: true,
@@ -115,7 +115,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // 弹窗里的「立即同步」
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "easyb:sync-now") {
+  if (msg && msg.type === "bookbridge:sync-now") {
     runSync("manual").then(sendResponse);
     return true;
   }

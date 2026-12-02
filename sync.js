@@ -4,6 +4,7 @@
 //   2) 只增不删（云端多出来的补到本地），删除不在自动同步里传播；
 //   3) 同一 URL 在本地出现多次时，只保留最先遇到的那一个（书签栏优先）。
 
+// 文件名保持 easyb.json：改名会让已同步到云端的旧数据对不上，属于数据兼容红线
 export const GIST_FILE = "easyb.json";
 const API = "https://api.github.com";
 
