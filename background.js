@@ -1,7 +1,7 @@
 import { syncOnce } from "./sync.js";
 
 const STALE_DAYS = 7;
-const AUTO_SYNC_MINUTES = 30;
+const AUTO_SYNC_MINUTES = 5;
 const DEBOUNCE_MINUTES = 2;
 
 async function addLog(type, data) {
