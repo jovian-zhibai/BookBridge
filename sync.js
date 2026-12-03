@@ -8,6 +8,13 @@
 export const GIST_FILE = "easyb.json";
 const API = "https://api.github.com";
 
+// 离线保护：距上次成功同步超过这么多天，就只拉不推
+export const OFFLINE_GUARD_DAYS = 3;
+// 本地书签数掉成这样（相对上次）就认为本地出了事，别把云端覆盖掉
+const SHRINK_RATIO = 0.6;
+// 同一次同步的互斥锁，防止定时器与手动触发撞车
+const LOCK_MS = 2 * 60 * 1000;
+
 export function normUrl(url) {
   if (!url) return "";
   try {
@@ -27,7 +34,13 @@ export function normUrl(url) {
 }
 
 export async function getSettings() {
-  return chrome.storage.local.get(["githubToken", "gistId", "autoSync", "lastSyncTime"]);
+  return chrome.storage.local.get([
+    "githubToken",
+    "gistId",
+    "autoSync",
+    "lastSyncTime",
+    "lastLocalCount",
+  ]);
 }
 
 async function gh(path, token, init = {}) {
@@ -61,7 +74,9 @@ export async function downloadCloud(token, gistId) {
     text = await raw.text();
   }
   const parsed = JSON.parse(text);
-  return Array.isArray(parsed) ? parsed : parsed.bookmarks || [];
+  const tree = Array.isArray(parsed) ? parsed : parsed.bookmarks || [];
+  // updated_at 用来判断"我下载之后有没有别的设备又写过"
+  return { tree, updatedAt: g.updated_at || null };
 }
 
 export async function uploadCloud(token, gistId, tree) {
@@ -157,22 +172,96 @@ export async function mergeCloudIntoLocal(cloudTree) {
 }
 
 // 一次完整同步：下载 → 去重 → 补缺 → 有变化才回传
+//
+// 三层保护，都只在异常时踩刹车，正常路径行为不变：
+//   1) 互斥锁：2 分钟内已有同步在跑就跳过，避免并发合出重复书签
+//   2) 离线保护：距上次成功同步超过 OFFLINE_GUARD_DAYS 天，本轮只拉不推
+//      —— 否则离线期间别的设备删掉的书签，会被这台机器原样补回云端（幽灵书签）
+//   3) 缩水保护：本地条数掉到上次的 60% 以下，判定本地出事，不覆盖云端
+// 上传前还会复核云端 updated_at：期间被别的设备写过就放弃本次上传
 export async function syncOnce() {
   const s = await getSettings();
-  if (!s.githubToken || !s.gistId) return { skipped: true };
+  if (!s.githubToken || !s.gistId) return { skipped: true, reason: "not-configured" };
 
-  const cloud = await downloadCloud(s.githubToken, s.gistId);
-  const removedDupes = await dedupeLocal(await chrome.bookmarks.getTree());
-  const added = await mergeCloudIntoLocal(cloud);
-  const localTree = await chrome.bookmarks.getTree();
-  const localCount = countUrls(localTree);
-  const cloudCount = countUrls(cloud);
-
-  let uploaded = false;
-  if (localCount !== cloudCount) {
-    await uploadCloud(s.githubToken, s.gistId, localTree);
-    uploaded = true;
+  const { syncLock } = await chrome.storage.local.get("syncLock");
+  if (syncLock && Date.now() - syncLock < LOCK_MS) {
+    return { skipped: true, reason: "locked" };
   }
-  await chrome.storage.local.set({ lastSyncTime: Date.now(), notifiedStale: false });
-  return { added, removedDupes, localCount, cloudCount, uploaded };
+  await chrome.storage.local.set({ syncLock: Date.now() });
+
+  try {
+    const { tree: cloud, updatedAt } = await downloadCloud(s.githubToken, s.gistId);
+
+    const offlineDays = s.lastSyncTime ? (Date.now() - s.lastSyncTime) / 86400000 : 0;
+    const pullOnly = offlineDays >= OFFLINE_GUARD_DAYS;
+
+    const removedDupes = await dedupeLocal(await chrome.bookmarks.getTree());
+    const added = await mergeCloudIntoLocal(cloud);
+    const localTree = await chrome.bookmarks.getTree();
+    const localCount = countUrls(localTree);
+    const cloudCount = countUrls(cloud);
+
+    if (pullOnly) {
+      // 只拉不推：本地补上云端的，但不动云端
+      await chrome.storage.local.set({
+        lastLocalCount: localCount,
+        offlineGuard: { at: Date.now(), offlineDays: Math.round(offlineDays) },
+      });
+      return {
+        added,
+        removedDupes,
+        localCount,
+        cloudCount,
+        uploaded: false,
+        pullOnly: true,
+        offlineDays: Math.round(offlineDays),
+      };
+    }
+
+    if (s.lastLocalCount && localCount < s.lastLocalCount * SHRINK_RATIO) {
+      // 本地像被清空了，不覆盖云端
+      await chrome.storage.local.set({ lastLocalCount: localCount });
+      return {
+        added,
+        removedDupes,
+        localCount,
+        cloudCount,
+        uploaded: false,
+        skippedUpload: "shrink",
+        previousLocalCount: s.lastLocalCount,
+      };
+    }
+
+    let uploaded = false;
+    if (localCount !== cloudCount) {
+      let nowUpdatedAt = null;
+      try {
+        const g = await gh(`/gists/${s.gistId}`, s.githubToken);
+        nowUpdatedAt = g.updated_at || null;
+      } catch {}
+      if (updatedAt && nowUpdatedAt && updatedAt !== nowUpdatedAt) {
+        // 下载之后别的设备写过：这轮不推，避免用旧合并结果覆盖对方
+        await chrome.storage.local.set({ lastLocalCount: localCount });
+        return {
+          added,
+          removedDupes,
+          localCount,
+          cloudCount,
+          uploaded: false,
+          skippedUpload: "conflict",
+        };
+      }
+      await uploadCloud(s.githubToken, s.gistId, localTree);
+      uploaded = true;
+    }
+
+    await chrome.storage.local.set({
+      lastSyncTime: Date.now(),
+      lastLocalCount: localCount,
+      notifiedStale: false,
+    });
+    return { added, removedDupes, localCount, cloudCount, uploaded };
+  } finally {
+    await chrome.storage.local.remove("syncLock");
+  }
 }

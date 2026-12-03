@@ -530,10 +530,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         'change': '修改'
       }[log.type];
       
+      // 标题往往是网页标题（可能很长，甚至是一整句话），截断并优先显示域名，一眼能看出是哪个站
+      let host = '';
+      try { host = new URL(log.url).hostname.replace(/^www\./, ''); } catch {}
+      const rawTitle = (log.title || '').trim();
+      const short = rawTitle.length > 40 ? rawTitle.slice(0, 40) + '…' : rawTitle;
+      const label = host ? `${host} · ${short || '（无标题）'}` : (short || log.url || '');
+
       logItem.innerHTML = `
         <div class="log-time">${time}</div>
         <span class="log-badge ${log.type}">${typeText}</span>
-        <a href="${esc(log.url)}" target="_blank" rel="noopener" class="log-link log-title">${esc(log.title)}</a>
+        <a href="${esc(log.url)}" target="_blank" rel="noopener" class="log-link log-title" title="${esc(rawTitle)}">${esc(label)}</a>
       `;
       
       logContainer.appendChild(logItem);
@@ -583,9 +590,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!r) { syncHint.textContent = '还没有自动同步过。'; return; }
     if (r.error) { syncHint.textContent = '上次同步失败：' + r.error; return; }
     const when = new Date(r.at).toLocaleString();
-    syncHint.textContent = r.skipped
-      ? `${when}：未配置 Token / Gist，跳过`
-      : `${when}：新增 ${r.added || 0} 条，清理重复 ${r.removedDupes || 0} 条（本地 ${r.localCount ?? '?'} / 云端 ${r.cloudCount ?? '?'}）`;
+    if (r.skipped) {
+      const why = { 'locked': '上一轮同步还在进行', 'not-configured': '未配置 Token / Gist' }[r.reason] || '跳过';
+      syncHint.textContent = `${when}：${why}`;
+      return;
+    }
+    let note = '';
+    if (r.pullOnly) note = `　｜　已离线 ${r.offlineDays} 天，本轮只拉不推，改写请在下一轮进行`;
+    else if (r.skippedUpload === 'shrink') note = `　｜　本机书签从 ${r.previousLocalCount} 条掉到 ${r.localCount} 条，为防覆盖云端已暂停上传`;
+    else if (r.skippedUpload === 'conflict') note = '　｜　云端刚被别的设备改过，本轮不推，下一轮重新合并';
+    syncHint.textContent = `${when}：新增 ${r.added || 0} 条，清理重复 ${r.removedDupes || 0} 条（本地 ${r.localCount ?? '?'} / 云端 ${r.cloudCount ?? '?'}）${note}`;
   }
 
   if (autoSyncToggle) {
